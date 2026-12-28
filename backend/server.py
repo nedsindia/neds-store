@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, HTTPException
 from starlette.middleware.cors import CORSMiddleware
 
 ROOT_DIR = Path(__file__).parent
@@ -59,7 +59,7 @@ async def health():
         await db.command("ping")
         return {"status": "ok", "db": "connected"}
     except Exception as e:  # pragma: no cover
-        return {"status": "error", "db": str(e)}
+        raise HTTPException(status_code=503, detail="Database unavailable") from e
 
 
 # Mount routers under /api
@@ -80,12 +80,19 @@ api_router.include_router(ops_router)
 api_router.include_router(rbac_router)
 api_router.include_router(admin_router)
 
-app.include_router(api_router)
+# Connection checks may run against a read-only Atlas user before migration.
+CHECK_ONLY = os.getenv("NEDS_DB_CHECK_ONLY", "1" if os.getenv("VERCEL") else "0") == "1"
+if CHECK_ONLY:
+    app.add_api_route("/api/health", health, methods=["GET"])
+else:
+    app.include_router(api_router)
+
+origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=["*"],
+    allow_credentials=False,
+    allow_origins=origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -94,8 +101,11 @@ app.add_middleware(
 @app.on_event("startup")
 async def startup():
     logger.info("NEDS STORE backend starting up")
+    if CHECK_ONLY:
+        return
     await create_indexes()
-    await seed_all()
+    if os.getenv("NEDS_ENABLE_SEED") == "1" and not os.getenv("VERCEL"):
+        await seed_all()
     logger.info("NEDS STORE backend ready")
 
 

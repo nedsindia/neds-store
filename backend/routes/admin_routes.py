@@ -16,7 +16,7 @@ DEFAULT_RULES = {
     "commission_percent": 10.0,
     "delivery_radius_km": 5.0,
     "delivery_charge": 30.0,
-    "free_delivery_above": 499.0,
+    "free_delivery_above": 1000.0,
     "min_order_amount": 99.0,
     "verification_radius_meters": 200.0,
     "platform_name": "NEDS STORE",

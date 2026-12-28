@@ -1,5 +1,5 @@
 import React,{createContext,useContext,useEffect,useMemo,useState} from "react";
-import * as SecureStore from "expo-secure-store";
+import * as SecureStore from "../storage";
 export type CartItem={product_id:string;name:string;price:number;qty:number;stock?:number};
 type Ctx={items:CartItem[];add:(item:Omit<CartItem,"qty">,qty?:number)=>void;update:(id:string,qty:number)=>void;remove:(id:string)=>void;clear:()=>void;subtotal:number};
 const KEY="neds_customer_cart_v1";const Cart=createContext<Ctx|null>(null);

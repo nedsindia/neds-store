@@ -23,7 +23,9 @@ ROLE_STAFF = "staff"
 ADMIN_ROLES = {ROLE_SUPER_ADMIN, ROLE_MANAGER, ROLE_STAFF_ADMIN}
 ALL_ROLES = {ROLE_SUPER_ADMIN, ROLE_MANAGER, ROLE_STAFF_ADMIN, ROLE_CUSTOMER, ROLE_SELLER, ROLE_RIDER, ROLE_STAFF}
 
-JWT_SECRET = os.environ.get("JWT_SECRET_KEY", "neds-dev-secret-change-me")
+JWT_SECRET = os.environ["JWT_SECRET_KEY"]
+if len(JWT_SECRET.strip()) < 32:
+    raise RuntimeError("Set JWT_SECRET_KEY to a strong random secret of at least 32 characters")
 JWT_ALGO = "HS256"
 ACCESS_TOKEN_MINUTES = int(os.environ.get("ACCESS_TOKEN_MINUTES", "1440"))  # 24h for dev
 

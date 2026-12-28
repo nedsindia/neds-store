@@ -1,4 +1,4 @@
-import * as SecureStore from "expo-secure-store";
+import * as SecureStore from "../storage";
 
 const API_BASE = `${process.env.EXPO_PUBLIC_BACKEND_URL || ""}/api`;
 const TOKEN_KEY = "neds_customer_auth_token";

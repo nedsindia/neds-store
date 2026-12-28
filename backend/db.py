@@ -9,7 +9,10 @@ _db = None
 def get_client() -> AsyncIOMotorClient:
     global _client
     if _client is None:
-        _client = AsyncIOMotorClient(os.environ["MONGO_URL"])
+        _client = AsyncIOMotorClient(
+            os.environ["MONGO_URL"], serverSelectionTimeoutMS=5000,
+            connectTimeoutMS=5000, socketTimeoutMS=15000, maxPoolSize=10,
+        )
     return _client
 
 
@@ -75,7 +78,8 @@ async def create_indexes():
 
 
 def close_client():
-    global _client
+    global _client, _db
+    _db = None
     if _client is not None:
         _client.close()
         _client = None

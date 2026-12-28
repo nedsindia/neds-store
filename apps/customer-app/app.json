@@ -1,11 +1,21 @@
 {
   "expo": {
-    "name": "NEDS STORE",
+    "name": "NEDS Super Store",
     "slug": "neds-store-customer",
     "version": "1.0.0",
     "orientation": "portrait",
     "scheme": "nedsstore",
-    "plugins": ["expo-router", "expo-secure-store"],
-    "experiments": {"typedRoutes": true}
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "primaryColor": "#087653"
   }
 }

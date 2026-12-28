@@ -11,7 +11,7 @@ reused by both `POST /api/orders` and `POST /api/checkout/preview`.
     Step 4  Additional distance charge = max(0, distance - min_distance) * per_km.
     Step 5  Weight slab charge from configured weight_charge_rules.
     Step 6  Bulky product charge (per-item, multiplied by qty).
-    Step 7  Free delivery: if enabled AND order_subtotal >= threshold, final = 0.
+    Step 7  Free delivery: if enabled AND order_subtotal > threshold, final = 0.
 """
 import math
 from typing import Any
@@ -107,7 +107,7 @@ def calculate_delivery_charge(
     base_total = round(min_charge + additional_distance_charge + weight_charge + bulky_charge, 2)
 
     # Step 7 — free delivery
-    free_applied = bool(is_free_enabled and free_threshold > 0 and order_subtotal >= free_threshold)
+    free_applied = bool(is_free_enabled and free_threshold > 0 and order_subtotal > free_threshold)
     final_delivery_charge = 0.0 if free_applied else base_total
 
     return {

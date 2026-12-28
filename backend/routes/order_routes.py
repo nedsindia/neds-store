@@ -1,6 +1,8 @@
 """Order + Delivery + Delivery Verification Code routes."""
 import math
-import random
+import secrets
+from datetime import timezone, timedelta
+from order_policy import scope, authorize, transition, shop_context
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from audit import log_event
@@ -65,17 +67,8 @@ async def checkout_preview(body: CheckoutPreviewRequest, current_user: dict = De
 
     # Client-provided order_subtotal is intentionally ignored; totals are authoritative on the server.
 
-    seller_lat = body.seller_lat
-    seller_lng = body.seller_lng
-    if seller_lat is None or seller_lng is None:
-        for it in line_items:
-            if it.get("seller_id"):
-                seller = await db.users.find_one({"id": it["seller_id"]}, {"_id": 0, "address_lat": 1, "address_lng": 1})
-                if seller and seller.get("address_lat") is not None and seller.get("address_lng") is not None:
-                    seller_lat = seller["address_lat"]
-                    seller_lng = seller["address_lng"]
-                    break
-
+    shop = await shop_context(db, line_items)
+    seller_lat, seller_lng = shop.get("address_lat"), shop.get("address_lng")
     breakdown = calculate_delivery_charge(
         rules=rules,
         items=line_items,
@@ -164,19 +157,8 @@ async def create_order(
         raise HTTPException(status_code=400, detail=f"Minimum order amount is ₹{rules['min_order_amount']}")
 
     # --- Seller location (Delivery Engine): prefer first item's seller lat/lng, else business_rules default ---
-    seller_lat = None
-    seller_lng = None
-    for item in server_items:
-        sid = item.get("seller_id")
-        if not sid:
-            continue
-        seller = await db.users.find_one({"id": sid}, {"_id": 0, "address_lat": 1, "address_lng": 1})
-        if seller and seller.get("address_lat") is not None and seller.get("address_lng") is not None:
-            seller_lat = seller["address_lat"]
-            seller_lng = seller["address_lng"]
-            break
-
-    # --- Delivery Charge Engine (Point 1) ---
+    shop = await shop_context(db, server_items)
+    seller_lat, seller_lng = shop.get("address_lat"), shop.get("address_lng")
     breakdown = calculate_delivery_charge(
         rules=rules,
         items=server_items,
@@ -207,6 +189,7 @@ async def create_order(
     order_id = new_id()
     now = utcnow()
     order = {
+        "city_id": shop["city_id"],
         "id": order_id,
         "customer_id": customer_id,
         "items": enriched_items,
@@ -334,6 +317,7 @@ async def create_order(
 
     # Create pending delivery record
     delivery = {
+        "city_id": shop["city_id"],
         "id": new_id(),
         "order_id": order_id,
         "rider_id": None,
@@ -368,6 +352,11 @@ async def list_orders(
     if customer_id:
         filt["customer_id"] = customer_id
 
+    filt.update(scope(current_user))
+    if current_user["role"] in {"seller", "rider"}:
+        if not current_user.get("city_id"):
+            raise HTTPException(403, "City mapping required")
+        filt["city_id"] = current_user["city_id"]
     # Role-scoped visibility
     if current_user["role"] == ROLE_CUSTOMER:
         filt["customer_id"] = current_user["id"]
@@ -394,6 +383,7 @@ async def get_order(order_id: str, current_user: dict = Depends(get_current_user
     if current_user["role"] == ROLE_CUSTOMER and order["customer_id"] != current_user["id"]:
         raise HTTPException(status_code=403, detail="Forbidden")
     delivery = await db.deliveries.find_one({"order_id": order_id}, {"_id": 0})
+    authorize(current_user, order, delivery)
     order["delivery"] = delivery
     # Verification code visible only to customer or admin
     if delivery and current_user["role"] not in {"customer", "super_admin", "manager", "staff_admin"}:
@@ -414,13 +404,15 @@ async def update_order_status(
     order = await db.orders.find_one({"id": order_id})
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
-    if body.status == "delivered":
-        raise HTTPException(status_code=400, detail="Use /deliveries/verify to mark delivered")
+    delivery = await db.deliveries.find_one({"order_id": order_id})
+    transition(current_user, order, delivery, body.status)
     entry = {"status": body.status, "at": utcnow(), "by": current_user["id"]}
-    await db.orders.update_one(
-        {"id": order_id},
+    changed = await db.orders.update_one(
+        {"id": order_id, "status": order["status"]},
         {"$set": {"status": body.status, "updated_at": utcnow()}, "$push": {"status_history": entry}},
     )
+    if not changed.matched_count:
+        raise HTTPException(409, "Order changed; refresh")
     await log_event(current_user, "order.status", "order", order_id, {"status": body.status})
     return {"ok": True, "status": body.status}
 
@@ -441,7 +433,14 @@ async def list_deliveries(
         filt["rider_id"] = rider_id
     if current_user["role"] == ROLE_RIDER:
         filt["rider_id"] = current_user["id"]
-    cursor = db.deliveries.find(filt, {"_id": 0}).sort("created_at", -1).limit(limit)
+    filt.update(scope(current_user))
+    if current_user["role"] in {"seller", "customer"}:
+        raise HTTPException(403, "Use order details")
+    if current_user["role"] == "rider":
+        if not current_user.get("city_id"):
+            raise HTTPException(403, "City mapping required")
+        filt["city_id"] = current_user["city_id"]
+    cursor = db.deliveries.find(filt, {"_id": 0, "verification_code": 0}).sort("created_at", -1).limit(limit)
     items = await cursor.to_list(limit)
     return {"items": items}
 
@@ -456,18 +455,17 @@ async def assign_rider(
     rider = await db.users.find_one({"id": body.rider_id, "role": "rider"})
     if not rider:
         raise HTTPException(status_code=404, detail="Rider not found")
+    delivery = await db.deliveries.find_one({"id": delivery_id, **scope(current_user)})
+    if not delivery or not rider.get("active", True) or not rider.get("city_id") or rider["city_id"] != delivery.get("city_id"):
+        raise HTTPException(409, "Rider and delivery must share an active city")
+    if not await db.orders.find_one({"id": delivery["order_id"], "status": {"$in": ["accepted", "packed"]}, "city_id": rider["city_id"]}):
+        raise HTTPException(409, "Wait for seller acceptance")
     result = await db.deliveries.update_one(
-        {"id": delivery_id},
+        {"id": delivery_id, "status": "pending_assignment"},
         {"$set": {"rider_id": body.rider_id, "status": "assigned", "updated_at": utcnow()}},
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Delivery not found")
-    delivery = await db.deliveries.find_one({"id": delivery_id}, {"_id": 0})
-    await db.orders.update_one(
-        {"id": delivery["order_id"]},
-        {"$set": {"status": "accepted", "updated_at": utcnow()},
-         "$push": {"status_history": {"status": "accepted", "at": utcnow(), "by": current_user["id"]}}},
-    )
     await log_event(current_user, "delivery.assign", "delivery", delivery_id, {"rider_id": body.rider_id})
     return {"ok": True}
 
@@ -483,6 +481,8 @@ async def update_rider_location(
     delivery = await db.deliveries.find_one({"id": delivery_id})
     if not delivery:
         raise HTTPException(status_code=404, detail="Delivery not found")
+    if not current_user.get("city_id") or delivery.get("city_id") != current_user["city_id"] or delivery.get("status") not in {"assigned", "at_customer"}:
+        raise HTTPException(409, "Inactive delivery")
     if delivery.get("rider_id") != current_user["id"]:
         raise HTTPException(status_code=403, detail="Not your delivery")
 
@@ -497,10 +497,13 @@ async def update_rider_location(
     }
 
     # Auto-generate verification code once rider enters radius (only once)
-    if order and not delivery.get("verification_code"):
+    if not order or order["status"] != "out_for_delivery":
+        raise HTTPException(409, "Confirm pickup first")
+    if not delivery.get("verification_code") or delivery["verification_generated_at"].replace(tzinfo=timezone.utc) < utcnow() - timedelta(minutes=10):
         dist = haversine_m(body.lat, body.lng, order["delivery_lat"], order["delivery_lng"])
         if dist <= radius:
-            code = f"{random.randint(0, 9999):04d}"
+            code = f"{secrets.randbelow(10000):04d}"
+            updates["attempts"] = 0
             updates["verification_code"] = code
             updates["verification_generated_at"] = utcnow()
             updates["status"] = "at_customer"
@@ -508,7 +511,7 @@ async def update_rider_location(
                 "distance_m": round(dist, 1), "radius_m": radius,
             })
 
-    await db.deliveries.update_one({"id": delivery_id}, {"$set": updates})
+    await db.deliveries.update_one({"id": delivery_id, "status": delivery["status"], "verification_code": delivery.get("verification_code")}, {"$set": updates})
     delivery = await db.deliveries.find_one({"id": delivery_id}, {"_id": 0})
     # Rider must NOT see the verification code
     delivery.pop("verification_code", None)
@@ -526,15 +529,29 @@ async def verify_delivery(
     delivery = await db.deliveries.find_one({"id": delivery_id})
     if not delivery:
         raise HTTPException(status_code=404, detail="Delivery not found")
+    if not current_user.get("city_id") or delivery.get("city_id") != current_user["city_id"] or delivery.get("status") not in {"assigned", "at_customer"}:
+        raise HTTPException(409, "Inactive delivery")
     if delivery.get("rider_id") != current_user["id"]:
         raise HTTPException(status_code=403, detail="Not your delivery")
     if not delivery.get("verification_code"):
         raise HTTPException(status_code=400, detail="Verification code not yet generated — approach customer location")
+    if not delivery.get("verification_generated_at") or delivery["verification_generated_at"].replace(tzinfo=timezone.utc) < utcnow() - timedelta(minutes=10):
+        raise HTTPException(409, "Code expired")
+    attempt = await db.deliveries.update_one({"id": delivery_id, "status": "at_customer", "attempts": {"$lt": 5}, "verification_code": delivery["verification_code"]}, {"$inc": {"attempts": 1}})
+    if not attempt.matched_count:
+        raise HTTPException(429, "Verification unavailable")
     if body.code.strip() != delivery["verification_code"]:
         await log_event(current_user, "delivery.verify_failed", "delivery", delivery_id)
         raise HTTPException(status_code=400, detail="Incorrect verification code")
 
     order = await db.orders.find_one({"id": delivery["order_id"]}, {"_id": 0})
+    if not order or order["status"] != "out_for_delivery":
+        raise HTTPException(409, "Order not in transit")
+    if order["payment_method"] != "cod" and order["payment_status"] != "paid":
+        raise HTTPException(409, "Awaiting payment")
+    radius = (await _get_rules(db)).get("verification_radius_meters", 200)
+    if not haversine_m(body.rider_lat, body.rider_lng, order["delivery_lat"], order["delivery_lng"]) <= radius:
+        raise HTTPException(409, "Outside delivery radius")
     customer_lat = order["delivery_lat"]
     customer_lng = order["delivery_lng"]
 
@@ -543,7 +560,6 @@ async def verify_delivery(
         "order_id": delivery["order_id"],
         "delivery_id": delivery_id,
         "rider_id": current_user["id"],
-        "code": delivery["verification_code"],
         "rider_lat": body.rider_lat,
         "rider_lng": body.rider_lng,
         "customer_lat": customer_lat,
@@ -551,13 +567,17 @@ async def verify_delivery(
         "distance_m": round(haversine_m(body.rider_lat, body.rider_lng, customer_lat, customer_lng), 2),
         "verified_at": utcnow(),
     }
-    await db.delivery_verifications.insert_one(verification_record)
+    from pymongo.errors import DuplicateKeyError
+    try:
+        await db.delivery_verifications.insert_one(verification_record)
+    except DuplicateKeyError:
+        raise HTTPException(409, "Already verified")
     verification_record.pop("_id", None)
 
     now = utcnow()
     await db.deliveries.update_one(
         {"id": delivery_id},
-        {"$set": {"status": "delivered", "verified_at": now, "updated_at": now}},
+        {"$unset": {"verification_code": ""}, "$set": {"status": "delivered", "verified_at": now, "updated_at": now}},
     )
     await db.orders.update_one(
         {"id": delivery["order_id"]},

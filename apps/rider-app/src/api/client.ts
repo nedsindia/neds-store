@@ -1,4 +1,4 @@
-import * as SecureStore from "expo-secure-store";
+import * as SecureStore from "../storage";
 const API_BASE=`${process.env.EXPO_PUBLIC_BACKEND_URL||""}/api`;const TOKEN_KEY="neds_rider_auth_token";
 export async function getToken(){return SecureStore.getItemAsync(TOKEN_KEY)}
 export async function setToken(t:string){await SecureStore.setItemAsync(TOKEN_KEY,t)}
