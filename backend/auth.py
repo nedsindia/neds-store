@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Request, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jwt.exceptions import InvalidTokenError
 from passlib.context import CryptContext
@@ -55,7 +55,7 @@ def create_access_token(user_id: str, mobile: str, role: str) -> str:
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGO)
 
 
-async def get_current_user(token: Annotated[str, Depends(oauth2_scheme)]) -> dict:
+async def get_current_user(request: Request, token: Annotated[str, Depends(oauth2_scheme)]) -> dict:
     credentials_exc = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -75,6 +75,12 @@ async def get_current_user(token: Annotated[str, Depends(oauth2_scheme)]) -> dic
         raise credentials_exc
     if not user.get("active", True):
         raise HTTPException(status_code=403, detail="Account disabled")
+    if user["role"] == "city_partner":
+        endpoint = request.scope["route"].path
+        if not user.get("city_id") or not (endpoint.startswith("/api/partner/") or endpoint in {
+            "/api/auth/me", "/api/deliveries/{delivery_id}/assign"
+        }):
+            raise HTTPException(403, "Use city partner routes")
     return user
 
 

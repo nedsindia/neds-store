@@ -3,6 +3,7 @@ All heavy business logic lives in the existing modules — this layer only expos
 read-only + limited-write endpoints suitable for the public site.
 """
 import math
+import re
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
@@ -100,8 +101,8 @@ async def public_products(
     filt: dict = {"active": True}
     if q:
         filt["$or"] = [
-            {"name": {"$regex": q, "$options": "i"}},
-            {"description": {"$regex": q, "$options": "i"}},
+            {"name": {"$regex": re.escape(q[:100]), "$options": "i"}},
+            {"description": {"$regex": re.escape(q[:100]), "$options": "i"}},
         ]
     if category_id: filt["category_id"] = category_id
     if seller_id: filt["seller_id"] = seller_id
@@ -261,3 +262,20 @@ async def public_service_config():
         "platform_name": rules.get("platform_name") or "NEDS STORE",
         "support_mobile": rules.get("support_mobile") or "",
     }
+
+
+@router.get("/nearby")
+async def nearby(lat: float = Query(ge=-90, le=90), lng: float = Query(ge=-180, le=180)):
+    db = get_db()
+    rules = await db.business_rules.find_one({"id":"default"}) or {}
+    radius = float(rules.get("maximum_delivery_radius_km") or rules.get("delivery_radius_km") or 15)
+    stores = []
+    sellers = db.users.find({"role":"seller","active":True, "shop_open":{"$ne":False}},
+                            {"id":1,"name":1,"address_lat":1,"address_lng":1,"city_id":1})
+    async for row in sellers:
+        if not row.get("city_id") or row.get("address_lat") is None or row.get("address_lng") is None:
+            continue
+        km = _haversine_km(lat,lng,row["address_lat"],row["address_lng"])
+        if km <= radius:
+            stores.append({"id":row["id"], "name":row["name"], "distance":round(km,2)})
+    return {"items":sorted(stores,key=lambda s:s["distance"])[:40]}

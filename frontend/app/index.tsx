@@ -17,6 +17,7 @@ type Serviceability = { serviceable: boolean; reason?: string; message?: string;
 export default function Index() {
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
+  const loginPage = usePathname() === "/admin/login";
   const { width } = useWindowDimensions();
   const [data, setData] = useState<HomeData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -26,6 +27,10 @@ export default function Index() {
 
   useEffect(() => {
     if (authLoading) return;
+    if (user?.role === "city_partner") {
+      router.replace("/partner" as any);
+      return;
+    }
     if (user && isAdminRole(user.role)) {
       router.replace("/admin/dashboard");
       return;

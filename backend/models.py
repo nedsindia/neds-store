@@ -108,9 +108,9 @@ class ProductCreate(BaseModel):
     description: str | None = None
     category_id: str
     seller_id: str | None = None  # if None, set from current user (seller)
-    price: float
+    price: float = Field(gt=0, allow_inf_nan=False)
     mrp: float | None = None
-    stock: int = 0
+    stock: int = Field(0, ge=0)
     unit: str = "pc"  # pc, kg, ltr, g, ml
     image_base64: str | None = None
     active: bool = True
@@ -122,12 +122,13 @@ class ProductCreate(BaseModel):
 
 
 class ProductUpdate(BaseModel):
+    expected_stock: int | None = Field(None, ge=0)
     name: str | None = None
     description: str | None = None
     category_id: str | None = None
-    price: float | None = None
+    price: float | None = Field(None, gt=0, allow_inf_nan=False)
     mrp: float | None = None
-    stock: int | None = None
+    stock: int | None = Field(None, ge=0)
     unit: str | None = None
     image_base64: str | None = None
     active: bool | None = None
@@ -148,11 +149,12 @@ class OrderItem(BaseModel):
 
 
 class OrderCreate(BaseModel):
+    expected_total: float | None = Field(None, ge=0, allow_inf_nan=False)
     customer_id: str | None = None  # ignored for CUSTOMER; server uses current_user identity
     items: list[OrderItem] = Field(..., min_length=1, max_length=100)
     delivery_address: str
-    delivery_lat: float
-    delivery_lng: float
+    delivery_lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    delivery_lng: float = Field(ge=-180, le=180, allow_inf_nan=False)
     payment_method: str = "cod"  # cod | upi | phonepe
     notes: str | None = None
 
@@ -171,8 +173,8 @@ class OrderStatusUpdate(BaseModel):
 
 # ---------- Deliveries ----------
 class RiderLocationUpdate(BaseModel):
-    lat: float
-    lng: float
+    lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    lng: float = Field(ge=-180, le=180, allow_inf_nan=False)
 
 
 class DeliveryAssign(BaseModel):
@@ -180,9 +182,10 @@ class DeliveryAssign(BaseModel):
 
 
 class DeliveryVerify(BaseModel):
+    cash_collected: bool = False
     code: str
-    rider_lat: float
-    rider_lng: float
+    rider_lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    rider_lng: float = Field(ge=-180, le=180, allow_inf_nan=False)
 
 
 # ---------- Business Rules ----------
@@ -304,8 +307,8 @@ class CheckoutPreviewItem(BaseModel):
 
 class CheckoutPreviewRequest(BaseModel):
     items: list[CheckoutPreviewItem] = Field(..., min_length=1, max_length=100)
-    customer_lat: float
-    customer_lng: float
+    customer_lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    customer_lng: float = Field(ge=-180, le=180, allow_inf_nan=False)
     seller_lat: float | None = None
     seller_lng: float | None = None
     # Deprecated client subtotal retained only for request compatibility; backend must recompute it.

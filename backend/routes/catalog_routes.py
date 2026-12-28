@@ -200,6 +200,14 @@ async def create_product(
     current_user: dict = Depends(require_roles(ROLE_SELLER, "manager", "staff_admin")),
 ):
     db = get_db()
+    if current_user["role"] == ROLE_SELLER:
+        from routes.admin_routes import DEFAULT_RULES
+        rules = await db.business_rules.find_one({"id":"default"}) or {}
+        cat = await db.categories.find_one({"id":body.category_id,"active":True})
+        if not cat:
+            raise HTTPException(400,"Select an active category")
+        default = rules.get("commission_percent", DEFAULT_RULES["commission_percent"])
+        body.commission_percentage = max(cat.get("min_commission",0), min(default,cat.get("max_commission",100)))
     # Validate category exists + commission within range
     await _validate_product_commission(db, body.category_id, body.commission_percentage)
 
@@ -259,6 +267,16 @@ async def update_product(
 
     updates = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
 
+    match = {"id":prod_id}
+    expected = updates.pop("expected_stock", None)
+    if current_user["role"] == ROLE_SELLER:
+        match["seller_id"] = current_user["id"]
+        if "commission_percentage" in updates:
+            raise HTTPException(403,"Commission is set by the platform")
+        if "stock" in updates and expected is None:
+            raise HTTPException(409,"Refresh stock before adjusting it")
+    if expected is not None:
+        match["stock"] = expected
     # Re-validate commission if category or commission changes
     if "commission_percentage" in updates or "category_id" in updates:
         new_cat_id = updates.get("category_id", product["category_id"])
@@ -266,7 +284,12 @@ async def update_product(
         await _validate_product_commission(db, new_cat_id, new_commission)
 
     updates["updated_at"] = utcnow()
-    await db.products.update_one({"id": prod_id}, {"$set": updates})
+    changed = await db.products.update_one(match, {"$set": updates})
+    if not changed.matched_count:
+        raise HTTPException(409,"Stock changed. Refresh before editing.")
+    if "stock" in updates:
+        from routes.inventory_routes import log_stock_movement
+        await log_stock_movement(db,current_user,prod_id,"adjust",product.get("stock",0),updates["stock"],reason="Catalog stock update")
     await log_event(current_user, "product.update", "product", prod_id, {"fields": list(updates.keys())})
     prod = await db.products.find_one({"id": prod_id}, {"_id": 0})
     return prod

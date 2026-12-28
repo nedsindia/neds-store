@@ -271,6 +271,12 @@ async def create_cancellation(body: CancellationCreate, current_user: dict = Dep
     order = await db.orders.find_one({"id": body.order_id}, {"_id": 0})
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    if current_user["role"] not in {ROLE_CUSTOMER, "super_admin", "manager", "staff_admin"}:
+        raise HTTPException(403, "Customer or administrator required")
+    if current_user["role"] in {"manager", "staff_admin"} and (
+        not current_user.get("city_id") or order.get("city_id") != current_user["city_id"]
+    ):
+        raise HTTPException(403, "Outside your city")
     if current_user["role"] == ROLE_CUSTOMER and order["customer_id"] != current_user["id"]:
         raise HTTPException(status_code=403, detail="You can only cancel your own orders")
     if order["status"] in ("delivered", "cancelled"):

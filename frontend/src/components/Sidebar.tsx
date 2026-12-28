@@ -9,6 +9,7 @@ const ITEMS: { href?: string; label: string; icon?: any; section?: boolean }[] =
   { section: true, label: "Overview" },
   { href: "/admin/dashboard", label: "Dashboard", icon: "grid" },
 
+  { href: "/partner", label: "City Partners", icon: "map" },
   { section: true, label: "Operations" },
   { href: "/admin/orders", label: "Orders", icon: "shopping-bag" },
   { href: "/admin/deliveries", label: "Deliveries", icon: "truck" },
@@ -64,6 +65,7 @@ export function Sidebar() {
       <View style={styles.nav}>
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 2 }}>
         {ITEMS.map((item, idx) => {
+          if (item.href === "/partner" && user?.role !== "super_admin") return null;
           if (item.section) {
             return (
               <Text key={`sec-${idx}`} style={styles.sectionLabel}>
