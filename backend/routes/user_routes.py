@@ -91,6 +91,16 @@ async def get_user(user_id: str, _: dict = Depends(require_admin)):
 @router.patch("/{user_id}")
 async def update_user(user_id: str, body: UserUpdate, current_user: dict = Depends(require_admin)):
     db = get_db()
+    target = await db.users.find_one({"id": user_id}, {"role": 1, "city_id": 1})
+    if not target:
+        raise HTTPException(404, "User not found")
+    if target["role"] == "city_partner":
+        raise HTTPException(403, "Use platform partner settings")
+    if current_user["role"] != ROLE_SUPER_ADMIN and (
+        target["role"] in {"super_admin", "manager", "staff_admin"}
+        or not current_user.get("city_id") or target.get("city_id") != current_user["city_id"]
+    ):
+        raise HTTPException(403, "Account outside your scope")
     updates = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
     if "password" in updates:
         updates["password_hash"] = hash_password(updates.pop("password"))

@@ -16,6 +16,7 @@ load_dotenv(ROOT_DIR / ".env")
 
 # Import after .env loaded
 from db import close_client, create_indexes, get_db  # noqa: E402
+from routes.partner_routes import router as partner_router
 from routes.admin_routes import router as admin_router  # noqa: E402
 from routes.auth_routes import router as auth_router  # noqa: E402
 from routes.catalog_routes import router as catalog_router  # noqa: E402
@@ -79,6 +80,7 @@ api_router.include_router(staff_router)
 api_router.include_router(ops_router)
 api_router.include_router(rbac_router)
 api_router.include_router(admin_router)
+api_router.include_router(partner_router)
 
 # Connection checks may run against a read-only Atlas user before migration.
 CHECK_ONLY = os.getenv("NEDS_DB_CHECK_ONLY", "1" if os.getenv("VERCEL") else "0") == "1"

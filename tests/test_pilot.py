@@ -87,3 +87,49 @@ def test_limits(api):
     assert call("c","POST","orders",payload(3),201)["delivery_charge"]==0
     call("c","POST","orders",payload(),400)
     assert run(db.products.find_one,{"id":"s"})["stock"]==1
+
+
+def test_city_operations(api):
+    call, memory, run = api
+    run(memory.users.update_one, {"id":"b"}, {"$set":{"role":"super_admin"}})
+    # Fixture authenticates each new partner with the actual login route.
+    pwd = secrets.token_hex(10)
+    record = dict(name="Test Partner", mobile="8888888881", password=pwd, city="Bettiah", state="Bihar")
+    route = "platform/partners"
+    call("a", "POST", route, record, 403)
+    first = call("b", "POST", route, record, 201)
+    call("b","POST",route,dict(record,mobile="8888888882",city=" BETTIAH "),409)
+    other = call("b","POST",route,dict(record,mobile="8888888882",city="Bagaha"),201)
+    rows = call("b","GET",route)["items"]
+    assert len(rows)==2 and "password" not in str(rows)
+    assert rows[0]["terms"]["joining_fee"]==25000
+    call("a","PATCH","users/"+first["id"], {"password":pwd},403)
+    call("b","PUT",route+"/"+first["id"]+"/terms",{"platform_share":101},422)
+    call("b","PUT",route+"/"+first["id"]+"/terms",{"platform_share":45})
+    with TestClient(app) as client:
+        def sign(mobile):
+            res=client.post("/api/auth/login",json={"mobile":mobile,"password":pwd})
+            assert res.status_code==200,res.text
+            return {"Authorization":"Bearer "+res.json()["access_token"]}
+        one,two=sign(record["mobile"]),sign("8888888882")
+        for endpoint in ["users","orders","platform/partners","deliveries"]:
+            assert client.get("/api/"+endpoint,headers=one).status_code==403
+        member = dict(role="rider",name="Driver",mobile="8888888883",password=pwd)
+        base="/api/partner/members"
+        assert client.post(base,headers=one,json=dict(member,city_id=other["city_id"])).status_code==422
+        r=client.post(base,headers=one,json=member)
+        assert r.status_code==201,r.text
+        uid=r.json()["id"]
+        assert client.post("/api/auth/login",json={"mobile":member["mobile"],"password":pwd}).status_code==400
+        for h,status in [(two,404),(one,200)]:
+            assert client.patch(base+"/"+uid,headers=h,json={"active":True}).status_code==status
+        assert sign(member["mobile"])
+        run(memory.orders.insert_one,dict(id="o",city_id=first["city_id"],status="packed",total=230))
+        run(memory.deliveries.insert_one,dict(id="d",order_id="o",city_id=first["city_id"],status="pending_assignment"))
+        for h,count in [(one,1),(two,0)]:
+            data=client.get("/api/partner/overview",headers=h).json()
+            assert len(data["members"])==data["live_count"]==count
+        for h,status in [(two,409),(one,200)]:
+            assert client.post("/api/deliveries/d/assign",headers=h,json={"rider_id":uid}).status_code==status
+        call("b","PATCH",route+"/"+first["id"]+"/active",{"active":False})
+        assert client.get("/api/partner/overview",headers=one).status_code==403

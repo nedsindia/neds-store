@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { storage } from "@/src/utils/storage";
 import { api, AUTH_USER_KEY, clearToken, getToken, setToken } from "@/src/api/client";
 
-export type Role = "super_admin" | "manager" | "staff_admin" | "customer" | "seller" | "rider" | "staff";
+export type Role = "city_partner" | "super_admin" | "manager" | "staff_admin" | "customer" | "seller" | "rider" | "staff";
 
 export type AuthUser = {
   id: string;

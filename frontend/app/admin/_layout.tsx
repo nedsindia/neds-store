@@ -1,6 +1,6 @@
 import React, { useEffect } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import { Slot, useRouter } from "expo-router";
+import { Slot, useRouter, usePathname } from "expo-router";
 import { Sidebar } from "@/src/components/Sidebar";
 import { Header } from "@/src/components/Header";
 import { useAuth, isAdminRole } from "@/src/context/AuthContext";
@@ -9,14 +9,17 @@ import { theme } from "@/src/theme";
 export default function AdminLayout() {
   const { user, loading } = useAuth();
   const router = useRouter();
+  const loginPage = usePathname() === "/admin/login";
   const { width } = useWindowDimensions();
   const isDesktop = width >= 900;
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || loginPage) return;
     if (!user) router.replace("/admin/login");
     else if (!isAdminRole(user.role)) router.replace("/");
-  }, [user, loading, router]);
+  }, [user, loading, router, loginPage]);
+
+  if (loginPage) return <Slot/>;
 
   if (loading || !user) return <View style={styles.loader}><ActivityIndicator size="large" color={theme.colors.primary} /></View>;
   if (!isAdminRole(user.role)) return <View style={styles.loader}><Text>Redirecting…</Text></View>;

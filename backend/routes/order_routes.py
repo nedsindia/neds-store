@@ -449,7 +449,7 @@ async def list_deliveries(
 async def assign_rider(
     delivery_id: str,
     body: DeliveryAssign,
-    current_user: dict = Depends(require_admin),
+    current_user: dict = Depends(require_roles("manager", "staff_admin", "city_partner")),
 ):
     db = get_db()
     rider = await db.users.find_one({"id": body.rider_id, "role": "rider"})
