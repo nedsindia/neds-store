@@ -22,6 +22,8 @@ async def shop_context(db, items):
     shop = await db.users.find_one({"id": ids.pop(), "role": "seller", "active": {"$ne": False}})
     if not shop or not shop.get("city_id"):
         raise HTTPException(409, "Shop is unavailable or awaiting city mapping")
+    if shop.get("shop_open") is False:
+        raise HTTPException(409, "Shop is closed")
     return shop
 
 
@@ -47,7 +49,7 @@ def transition(user, order, delivery, target):
     if steps.get(order["status"]) != target:
         raise HTTPException(409, "Invalid order transition")
     if target == "out_for_delivery":
-        if user["role"] != "rider" or delivery.get("status") != "assigned":
+        if user["role"] != "rider" or delivery.get("status") != "rider_accepted":
             raise HTTPException(403, "Assigned rider must confirm pickup")
     elif user["role"] not in {"seller", "manager", "staff_admin", "super_admin"}:
         raise HTTPException(403, "Seller confirmation required")

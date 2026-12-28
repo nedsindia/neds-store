@@ -1,10 +1,67 @@
-import {useEffect,useMemo,useState} from "react";
+import {useEffect,useCallback,useState} from "react";
 import {ActivityIndicator,Alert,Pressable,ScrollView,StyleSheet,Text,View} from "react-native";
-import {router} from "expo-router";
+import {router,useFocusEffect} from "expo-router";
 import {api,getToken} from "../src/api/client";
 import {useCart} from "../src/context/CartContext";
 type Address={id:string;name:string;mobile:string;line1:string;city:string;state:string;pincode:string;lat?:number|null;lng?:number|null;is_default?:boolean};
-type Preview={estimated_total?:number|null;delivery_breakdown?:{final_delivery_charge?:number;reject?:boolean;message?:string}};
+type Preview={subtotal:number;meets_minimum_order:boolean;minimum_order_amount:number;estimated_total?:number|null;delivery_breakdown?:{final_delivery_charge?:number;reject?:boolean;message?:string}};
 const money=(n:number)=>`₹${Number(n||0).toLocaleString("en-IN")}`;
-export default function Checkout(){const{items,subtotal,clear}=useCart();const[addresses,setAddresses]=useState<Address[]>([]);const[selected,setSelected]=useState("");const[payment,setPayment]=useState<"cod"|"upi"|"phonepe">("cod");const[preview,setPreview]=useState<Preview|null>(null);const[loading,setLoading]=useState(true);const[placing,setPlacing]=useState(false);const[error,setError]=useState("");const address=useMemo(()=>addresses.find(a=>a.id===selected),[addresses,selected]);useEffect(()=>{(async()=>{if(!(await getToken())){router.replace('/login');return}if(!items.length){router.replace('/cart');return}try{const r=await api<{items:Address[]}>('/customer/addresses');const list=r.items||[];setAddresses(list);setSelected((list.find(a=>a.is_default)||list[0])?.id||"")}catch(e:any){setError(e.message)}finally{setLoading(false)}})()},[items.length]);useEffect(()=>{if(!address?.lat||!address?.lng)return setPreview(null);api<Preview>('/checkout/preview',{method:'POST',body:{items:items.map(i=>({product_id:i.product_id,qty:i.qty})),customer_lat:address.lat,customer_lng:address.lng,order_subtotal:subtotal}}).then(setPreview).catch((e:any)=>setError(e.message))},[address?.id,subtotal,items]);const place=async()=>{if(!address)return setError('Delivery address चुनें।');if(address.lat==null||address.lng==null)return setError('इस address में GPS coordinates नहीं हैं।');setPlacing(true);setError("");try{const order=await api<any>('/orders',{method:'POST',body:{items:items.map(i=>({product_id:i.product_id,name:i.name,price:i.price,qty:i.qty})),delivery_address:`${address.name}, ${address.line1}, ${address.city}, ${address.state} - ${address.pincode}`,delivery_lat:address.lat,delivery_lng:address.lng,payment_method:payment}});clear();Alert.alert('Order placed',`Order ${order.order_number||order.id||''} successfully placed`,[{text:'View Orders',onPress:()=>router.replace('/orders') }])}catch(e:any){setError(e.message)}finally{setPlacing(false)}};if(loading)return <View style={s.center}><ActivityIndicator/></View>;const delivery=Number(preview?.delivery_breakdown?.final_delivery_charge||0);const total=Number(preview?.estimated_total??subtotal+delivery);return <ScrollView style={s.page} contentContainerStyle={s.content}><Text style={s.title}>Checkout</Text>{!!error&&<Text style={s.error}>{error}</Text>}<View style={s.card}><Text style={s.head}>Delivery Address</Text>{!addresses.length?<Pressable style={s.alt} onPress={()=>router.push('/addresses')}><Text>+ Add Delivery Address</Text></Pressable>:addresses.map(a=><Pressable key={a.id} onPress={()=>setSelected(a.id)} style={[s.address,selected===a.id&&s.selected]}><View style={s.radio}>{selected===a.id&&<View style={s.dot}/>}</View><View style={{flex:1}}><Text style={s.name}>{a.name} • {a.mobile}</Text><Text>{a.line1}, {a.city}, {a.state} - {a.pincode}</Text></View></Pressable>)}<Pressable onPress={()=>router.push('/addresses')}><Text style={s.link}>Manage addresses</Text></Pressable></View><View style={s.card}><Text style={s.head}>Payment</Text>{(['cod','upi','phonepe'] as const).map(p=><Pressable key={p} onPress={()=>setPayment(p)} style={[s.address,payment===p&&s.selected]}><View style={s.radio}>{payment===p&&<View style={s.dot}/>}</View><Text style={s.name}>{p==='cod'?'Cash on Delivery':p==='upi'?'UPI':'PhonePe'}</Text></Pressable>)}</View><View style={s.card}><Text style={s.head}>Summary</Text><View style={s.row}><Text>Subtotal</Text><Text>{money(subtotal)}</Text></View><View style={s.row}><Text>Delivery</Text><Text>{preview?money(delivery):'—'}</Text></View><View style={s.row}><Text style={s.head}>Total</Text><Text style={s.head}>{money(total)}</Text></View><Pressable disabled={placing||!!preview?.delivery_breakdown?.reject} style={[s.btn,(placing||!!preview?.delivery_breakdown?.reject)&&s.disabled]} onPress={place}><Text style={s.btnText}>{placing?'Placing…':`Place Order • ${money(total)}`}</Text></Pressable></View></ScrollView>}
-const s=StyleSheet.create({page:{flex:1,backgroundColor:'#f7f7f5'},content:{padding:18,gap:14},title:{fontSize:28,fontWeight:'900'},card:{backgroundColor:'#fff',borderWidth:1,borderColor:'#e5e5e5',borderRadius:12,padding:16,gap:10},head:{fontSize:17,fontWeight:'900'},address:{flexDirection:'row',gap:10,alignItems:'center',padding:12,borderWidth:1,borderColor:'#ddd',borderRadius:9},selected:{borderColor:'#72c957'},radio:{width:20,height:20,borderRadius:10,borderWidth:2,borderColor:'#aaa',alignItems:'center',justifyContent:'center'},dot:{width:10,height:10,borderRadius:5,backgroundColor:'#72ff55'},name:{fontWeight:'800'},row:{flexDirection:'row',justifyContent:'space-between',paddingVertical:5},btn:{backgroundColor:'#72ff55',padding:14,borderRadius:10,alignItems:'center',marginTop:8},disabled:{opacity:.5},btnText:{fontWeight:'900'},alt:{padding:13,borderWidth:1,borderColor:'#ddd',borderRadius:9,alignItems:'center'},link:{fontWeight:'800',paddingVertical:6},error:{backgroundColor:'#feeceb',color:'#b42318',padding:10,borderRadius:8},center:{flex:1,alignItems:'center',justifyContent:'center'}});
+export default function Checkout(){
+ const {items,clear}=useCart();
+ const [addresses,list]=useState<Address[]>([]),[selected,select]=useState("");
+ const [error,fail]=useState(""),[busy,lock]=useState(false),[loading,wait]=useState(true);
+ const [preview,quote]=useState<Preview>();
+ const address=addresses.find(a=>a.id===selected);
+ useFocusEffect(useCallback(()=>{
+   let alive=true;
+   (async()=>{
+    if(!await getToken()){router.replace('/login');return}
+    const res=await api<{items:Address[]}>('/customer/addresses');
+    if(!alive)return;
+    list(res.items);select(old=>res.items.some(a=>a.id===old)?old:(res.items.find(a=>a.is_default)||res.items[0])?.id||"");
+   })().catch(e=>alive&&fail(e.message)).finally(()=>alive&&wait(false));
+   return()=>{alive=false};
+ },[]));
+ useEffect(()=>{
+  let alive=true;quote(undefined);
+  if(!address||!items.length)return;
+  if(address.lat==null||address.lng==null){fail("Edit your address and add GPS coordinates.");return}
+  fail("");
+  api<Preview>('/checkout/preview',{method:'POST',body:{items:items.map(({product_id,qty})=>({product_id,qty})),customer_lat:address.lat,customer_lng:address.lng}})
+   .then(q=>{if(alive)quote(q)}).catch(e=>alive&&fail(e.message));
+  return()=>{alive=false};
+ },[address,items]);
+ const ready=!!address&&!!items.length&&preview?.meets_minimum_order&&!preview.delivery_breakdown?.reject&&preview.estimated_total!=null&&!busy;
+ async function place(){
+  if(!ready||!address)return;
+  lock(true);fail("");
+  try{
+   const order=await api<{id:string}>('/orders',{method:'POST',body:{
+     items:items.map(({product_id,qty})=>({product_id,qty})),
+     delivery_address:[address.line1,address.city,address.state,address.pincode].join(", "),
+     delivery_lat:address.lat,delivery_lng:address.lng,payment_method:"cod",expected_total:preview?.estimated_total
+   }});
+   clear();router.replace({pathname:"/orders/[id]",params:{id:order.id}})
+  }catch(e:any){fail(e.message)}finally{lock(false)}
+ }
+ if(loading)return <ActivityIndicator/>;
+ return <ScrollView style={s.page} contentContainerStyle={s.content}>
+  <Pressable onPress={()=>router.back()}><Text>‹ Back to cart</Text></Pressable>
+  <Text style={s.title}>Checkout</Text>
+  <View style={s.card}><Text style={s.head}>Delivery address</Text>
+  {addresses.map(a=><Pressable key={a.id} style={[s.address,a.id===selected&&s.selected]} onPress={()=>select(a.id)}>
+    <Text style={{flex:1}}>{a.id===selected?"✓ ":""}{a.name} · {a.line1}, {a.city} {a.pincode}</Text></Pressable>)}
+  <Pressable onPress={()=>router.push('/addresses')}><Text style={{color:"#087653",fontWeight:"700"}}>Add or edit address</Text></Pressable></View>
+  <View style={s.card}><Text style={s.head}>Cash on delivery</Text>
+   {items.map(i=><Text key={i.product_id}>{i.qty} × {i.name}</Text>)}
+   {preview&&<><Text>Products · {money(preview.subtotal)}</Text>
+   <Text>Delivery · {money(preview.delivery_breakdown?.final_delivery_charge||0)}</Text>
+   {!preview.meets_minimum_order&&<Text>Minimum order {money(preview.minimum_order_amount)}</Text>}
+   {preview.delivery_breakdown?.reject&&<Text>{preview.delivery_breakdown.message}</Text>}
+   {preview.estimated_total!=null&&<Text style={s.head}>Total · {money(preview.estimated_total)}</Text>}</>}
+  </View>
+  {!!error&&<Text style={{color:"#a12727"}}>{error}</Text>}
+  <Pressable disabled={!ready} onPress={place} style={[s.btn,!ready&&s.disabled]}><Text style={s.btnText}>{busy?"Placing order…":"Place COD order"}</Text></Pressable>
+ </ScrollView>
+}
+const s=StyleSheet.create({page:{flex:1,backgroundColor:'#f7f7f5'},content:{padding:18,gap:14},title:{fontSize:28,fontWeight:'900'},card:{backgroundColor:'#fff',borderWidth:1,borderColor:'#e5e5e5',borderRadius:12,padding:16,gap:10},head:{fontSize:17,fontWeight:'900'},address:{flexDirection:'row',gap:10,alignItems:'center',padding:12,borderWidth:1,borderColor:'#ddd',borderRadius:9},selected:{borderColor:'#72c957'},radio:{width:20,height:20,borderRadius:10,borderWidth:2,borderColor:'#aaa',alignItems:'center',justifyContent:'center'},dot:{width:10,height:10,borderRadius:5,backgroundColor:'#087653'},name:{fontWeight:'800'},row:{flexDirection:'row',justifyContent:'space-between',paddingVertical:5},btn:{backgroundColor:'#087653',padding:14,borderRadius:10,alignItems:'center',marginTop:8},disabled:{opacity:.5},btnText:{color:'white',fontWeight:'900'},alt:{padding:13,borderWidth:1,borderColor:'#ddd',borderRadius:9,alignItems:'center'},link:{fontWeight:'800',paddingVertical:6},error:{backgroundColor:'#feeceb',color:'#b42318',padding:10,borderRadius:8},center:{flex:1,alignItems:'center',justifyContent:'center'}});

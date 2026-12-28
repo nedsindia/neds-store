@@ -66,11 +66,20 @@ def test_cod(api):
     call("a","POST",d+"/assign",{"rider_id":"r2"},409)
     call("a","POST",d+"/assign",{"rider_id":"r"})
     call("r3","PATCH",path+"/status",{"status":"out_for_delivery"},403)
+    call("r","PATCH",path+"/status",{"status":"out_for_delivery"},403)
+    call("r3","POST",d+"/decision",{"decision":"accept"},409)
+    call("r","POST",d+"/decision",{"decision":"decline"})
+    call("r","GET",path,None,403)
+    call("a","POST",d+"/assign",{"rider_id":"r"})
+    call("r","POST",d+"/decision",{"decision":"accept"})
+    call("r","POST",d+"/decision",{"decision":"decline"},409)
     call("r","PATCH",path+"/status",{"status":"out_for_delivery"})
     call("r","POST",d+"/location",{"lat":27.101,"lng":84.4})
     assert "verification_code" not in call("r","GET","deliveries")["items"][0]
     code=call("c","GET",path)["delivery"]["verification_code"]
     body=dict(code=code,rider_lat=27.101,rider_lng=84.4)
+    call("r","POST",d+"/verify",body,409)
+    body["cash_collected"]=True
     call("r","POST",d+"/verify",dict(body,rider_lat=28),409)
     call("r","POST",d+"/verify",body)
     call("r","POST",d+"/verify",body,409)
@@ -133,3 +142,37 @@ def test_city_operations(api):
             assert client.post("/api/deliveries/d/assign",headers=h,json={"rider_id":uid}).status_code==status
         call("b","PATCH",route+"/"+first["id"]+"/active",{"active":False})
         assert client.get("/api/partner/overview",headers=one).status_code==403
+
+def test_shop_and_rejection(api):
+    call,db,run=api
+    call("c","PATCH","seller/status",{"shop_open":False},403)
+    call("s","PATCH","seller/status",{"shop_open":False})
+    call("c","POST","orders",payload(),409)
+    call("s","PATCH","seller/status",{"shop_open":True})
+    order=call("c","POST","orders",payload(),201)
+    path="orders/"+order["id"]+"/status"
+    call("s2","PATCH",path,{"status":"cancelled"},403)
+    call("s","PATCH",path,{"status":"cancelled"})
+    call("s","PATCH",path,{"status":"cancelled"},409)
+    assert run(db.products.find_one,{"id":"s"})["stock"]==4
+
+
+def test_inventory_and_checkout(api):
+    call,db,run=api
+    run(db.categories.insert_one,dict(id="fruit",name="Fruit",active=True,min_commission=3,max_commission=7))
+    product=call("s","POST","products",dict(name="Apple",category_id="fruit",price=100,stock=8,commission_percentage=0),201)
+    assert product["commission_percentage"]==7
+    assert call("c","GET","public/products?q=Apple")["total"]==1
+    path="products/"+product["id"]
+    call("s2","PATCH",path,dict(price=50),403)
+    call("s","PATCH",path,dict(stock=3,expected_stock=4),409)
+    call("s","PATCH",path,dict(stock=3,expected_stock=8))
+    call("s","PATCH",path,dict(price=-1),422)
+    call("s","PATCH",path,dict(commission_percentage=1),403)
+    call("c","POST","orders",dict(payload(),expected_total=1),409)
+    assert run(db.products.find_one,{"id":"s"})["stock"]==4
+    call("s","PUT","seller/pickup",dict(address="Market road",lat=27.1,lng=84.4))
+    nearby="public/nearby?lat=27.1&lng=84.4"
+    assert "s" in [i["id"] for i in call("c","GET",nearby)["items"]]
+    call("s","PATCH","seller/status",dict(shop_open=False))
+    assert "s" not in [i["id"] for i in call("c","GET",nearby)["items"]]
