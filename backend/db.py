@@ -16,11 +16,22 @@ def get_client() -> AsyncIOMotorClient:
     return _client
 
 
+from contextvars import ContextVar
+pilot_scope = ContextVar("pilot_scope", default=None)
+
+class ScopedDatabase:
+    def __init__(self, raw, prefix):
+        self.raw, self.prefix = raw, prefix
+    def __getitem__(self, name):
+        return self.raw[self.prefix + "_" + name]
+    __getattr__ = __getitem__
+
 def get_db():
     global _db
     if _db is None:
         _db = get_client()[os.environ["DB_NAME"]]
-    return _db
+    prefix = pilot_scope.get()
+    return ScopedDatabase(_db, prefix) if prefix else _db
 
 
 async def create_indexes():
